@@ -12,10 +12,10 @@ menu bar, over your Wi-Fi or through the cloud.
 ## Screenshots
 
 <p align="center">
-  <img src="docs/media/control.png" width="24%" alt="Control tab: AC unit with airflow, target temperature slider, modes, fan and extras">
-  <img src="docs/media/energy.png" width="24%" alt="Energy tab: today, week and month totals with a daily chart">
-  <img src="docs/media/health.png" width="24%" alt="Health tab: errors, cloud subscription, firmware and diagnostics">
-  <img src="docs/media/schedules.png" width="24%" alt="Schedules tab: comfort profiles and recent runs">
+  <img src="docs/media/control.png" width="24%" alt="Control tab with the bedroom AC selected, temperature, mode, fan and extras">
+  <img src="docs/media/energy.png" width="24%" alt="Energy tab with household totals, usage by AC and a daily chart">
+  <img src="docs/media/health.png" width="24%" alt="Health tab with errors, subscription status and firmware for each AC">
+  <img src="docs/media/schedules.png" width="24%" alt="Schedules tab with the bedroom AC’s comfort profiles and recent runs">
 </p>
 
 ## Features
@@ -34,7 +34,7 @@ menu bar, over your Wi-Fi or through the cloud.
   estimates its share of the ACs' electricity cost. The daily chart combines all meters. Each AC
   syncs at most every 6 hours, and missing readings are flagged in the breakdown.
   If a meter returns no readings and its firmware is unknown, Energy runs diagnostics without
-  sharing diagnostic data. For versions below 1.0.4.2, it suggests updating in Daikin Smart AC.
+  sharing diagnostic data. For versions below 1.0.4.2, it [suggests updating](docs/media/energy-partial.png) in Daikin Smart AC.
   This threshold is an estimate. Any available readings take precedence.
 - **Health** — see every AC's errors, cloud subscription and expiry warnings together. Check firmware
   and run diagnostics on an individual AC without changing the selection in Control.
