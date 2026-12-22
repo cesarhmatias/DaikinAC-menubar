@@ -42,10 +42,12 @@ enum FeatureChecks {
         try testShadowDocumentAndCommandBody()
         try testCommandRules()
         try testEnergySummaryAndCache()
+        try testHouseholdEnergy()
         try testDeviceHealth()
         try testSchedulesRead()
+        try equal(ACTab.allCases.filter(\.usesDevice), [.control, .schedules], "tabs with a device selector")
         try testLocalChannel()
-        print("PASS: CRC-16/GENIBUS check value and table; temperature clamp 10–32; port1 decode (mode 0 as AUTO, lenient numbers, sensors, fw_ver) and change-only encode; daily kWh deltas with meter reset, weekly and monthly totals; status 0 / \"success\" / statusCode 500|1; DAIKIN:<code> + pt-BR; SUN…SAT; Amplify USER_SRP_AUTH without SECRET_HASH; SRP k, A, HKDF and signature match pycognito; Cognito tokens, refresh, errors and challenges; GET_THING_INFO with error_data and cloud_subscription; read-only managething types; masked response shapes; SigV4 presigned IoT WebSocket URL matches botocore; MQTT 3.1.1 packets; shadow reported/desired parsing, command body with src 5, Identity Pool credentials; sensor sentinel 255, unit type, command rules, extras (Econo, PowerChill, Coanda) and confirmation matching; energy summary (today, W1–W5, month), incremental cache with 6 h cadence and GET_KWH_DATA body; subscription warning, read-only firmware check, diagnostics without sharing; comfort-profile reads (rules, SUN…SAT, settings, paged logs); LAN AES-CFB128 frames and replies match pyiotdevice, HTTP parsing, mDNS matching.")
+        print("PASS: CRC-16/GENIBUS check value and table; temperature clamp 10–32; port1 decode (mode 0 as AUTO, lenient numbers, sensors, fw_ver) and change-only encode; daily kWh deltas with meter reset, weekly and monthly totals; status 0 / \"success\" / statusCode 500|1; DAIKIN:<code> + pt-BR; SUN…SAT; Amplify USER_SRP_AUTH without SECRET_HASH; SRP k, A, HKDF and signature match pycognito; Cognito tokens, refresh, errors and challenges; GET_THING_INFO with error_data and cloud_subscription; read-only managething types; masked response shapes; SigV4 presigned IoT WebSocket URL matches botocore; MQTT 3.1.1 packets; shadow reported/desired parsing, command body with src 5, Identity Pool credentials; sensor sentinel 255, unit type, command rules, extras (Econo, PowerChill, Coanda) and confirmation matching; per-AC and household energy (today, W1–W5, month, partial readings), incremental cache with 6 h cadence and GET_KWH_DATA body; subscription warning, read-only firmware check, diagnostics without sharing; per-AC comfort profiles and run history (rules, SUN…SAT, settings, paged logs); LAN AES-CFB128 frames and replies match pyiotdevice, HTTP parsing, mDNS matching.")
     }
 
     // A syntactically valid, unsigned JWT built at runtime so no token-shaped literal is tracked.
@@ -110,6 +112,14 @@ enum FeatureChecks {
         try equal(info.errors.count, 1, "empty error codes dropped")
         try equal(info.errors[0], ThingError(transactionID: "123", thingID: "thing-a", code: "A5", description: nil, manufacturerCode: "A5"), "error_data")
         try equal(info.errors(for: b).count, 0, "errors are per device")
+        let home = DaikinAPI.parseThingInfo([
+            "things": [["thing_id": "a"], ["thing_id": "b"], ["thing_id": "b"]],
+            "error_data": [["thing_id": "b", "error_code": "A5"], ["error_code": "U4"]]
+        ])
+        try equal(home.things.map(\.id), ["a", "b"], "one entry per meter")
+        try equal(home.errors(for: home.things[0]), [], "unassigned errors are not attributed to every unit")
+        try equal(home.errors(for: home.things[1]).map(\.code), ["A5"], "second unit errors")
+        try equal(home.unassignedErrors.map(\.code), ["U4"], "unassigned errors are shown once")
         for text in ["1760000000", "1760000000000", "2027-03-01T00:00:00Z", "2027-03-01 10:00:00", "01/03/2027"] {
             try truth(Lenient.date(text) != nil, "date format \(text)")
         }
@@ -449,6 +459,34 @@ enum FeatureChecks {
         try truth(!Energy.cacheURL(thingID: "thing-a").lastPathComponent.contains("thing-a"), "cache file name hides the thing_id")
     }
 
+    static func testHouseholdEnergy() throws {
+        let calendar = Calendar(identifier: .gregorian)
+        let now = DateComponents(calendar: calendar, year: 2026, month: 10, day: 16).date!
+        let earlier = now.addingTimeInterval(-300)
+        let a = EnergyCache(readings: ["2026-09-30": 100, "2026-10-01": 110, "2026-10-15": 118,
+                                       "2026-10-16 08:00:00": 119, "2026-10-16 12:00:00": 120], lastSync: earlier)
+        let b = EnergyCache(readings: ["2026-10-10": 30, "2026-10-14": 40, "2026-10-15": 1, "2026-10-16": 5], lastSync: now)
+        let home = HouseholdEnergy(caches: ["a": a, "b": b], now: now, calendar: calendar)
+        try equal(home.total.value(for: .today), 6, "sum of per-unit daily deltas")
+        try equal(home.total.value(for: .week), 14, "one meter reset does not mask another AC's usage")
+        try equal(home.total.value(for: .month), 34, "different meter baselines and date ranges")
+        try equal(home.total.monthDays.map(\.kwh), [10, 10, 8, 6], "one bar per day, in order")
+        try equal(home.total.weeks, [1: 10, 2: 10, 3: 14], "combined weekly chart")
+        try equal(home.units["a"]?.month, 20, "first AC share")
+        try equal(home.units["b"]?.month, 14, "second AC share")
+        try equal(home.oldestSync, earlier, "oldest device sync is disclosed")
+        let partial = HouseholdEnergy(caches: [
+            "a": a, "missing": EnergyCache(), "baseline": EnergyCache(readings: ["2026-10-16": 7]),
+            "idle": EnergyCache(readings: ["2026-10-01": 8, "2026-10-02": 8])
+        ], now: now, calendar: calendar)
+        try equal(partial.coverage(for: .today), 1, "no data and first readings are not measured zeros")
+        try equal(partial.coverage(for: .month), 2, "a measured zero counts as a reading")
+        try equal(partial.units["idle"]?.value(for: .month), 0, "measured zero")
+        try equal(partial.units["idle"]?.value(for: .week), nil, "no readings this week")
+        try equal(partial.total.value(for: .month), 20, "missing device does not hide available totals")
+        try equal(HouseholdEnergy(caches: [:]).total.value(for: .month), nil, "no fabricated zero total")
+    }
+
     static func testDeviceHealth() throws {
         let now = DateComponents(calendar: Calendar(identifier: .gregorian), timeZone: .current, year: 2026, month: 10, day: 19, hour: 12).date!
         try equal(DeviceHealth.subscriptionWarning(CloudSubscription(status: "ACTIVE", expiryDate: "2027-03-01"), now: now), nil, "far expiry")
@@ -463,6 +501,11 @@ enum FeatureChecks {
         try equal(latest?.summary, "Update available: p1.0.5.0", "upgrade available")
         try equal(DeviceHealth.parseFirmware(["data": [["thing_id": "thing-a", "fw_status": "LATEST"]]], thingID: "thing-a")?.summary, "Up to date", "latest")
         try truth(DeviceHealth.parseFirmware(["data": []], thingID: "thing-a") == nil, "no rows")
+        try equal(DeviceHealth.parseFirmware(["data": [["thing_id": "thing-b", "fw_status": "LATEST"]]], thingID: "thing-a"), nil, "do not borrow another unit's firmware")
+        var units = ["a": UnitHealth(version: "1", firmware: latest), "b": UnitHealth(version: "2", firmware: latest)]
+        units["a"]?.recordVersion("3")
+        try equal(units["a"]?.firmware, nil, "new version invalidates the previous check")
+        try equal(units["b"]?.firmware, latest, "other AC keeps its own check")
         try rejects("firmware statusCode 1") { _ = try APIStatus.statusCode(["statusCode": 1, "message": "x"], endpoint: "firmware") }
 
         let body = DeviceHealth.diagnosticsBody(thingID: "thing-a", cognitoID: "us-east-1:id", sub: "sub", accessToken: "token", localReachable: false)
@@ -499,6 +542,15 @@ enum FeatureChecks {
             ["pk": "p", "sk": "s1", "rule_id": "r1", "rule_name": "Morning", "executed_at": 1_760_000_000, "status": "SUCCESS", "status_msg": "ok"]]]])
         try equal(page.nextToken, "t2", "next page token"); try equal(page.logs.first?.executedAt, Date(timeIntervalSince1970: 1_760_000_000), "executed_at seconds")
         try equal(Schedules.parseLogs(["data": ["next_token": "", "exec_logs": []]]).nextToken, nil, "empty token ends paging")
+        let logs = Schedules.parseLogs(["data": ["exec_logs": [
+            ["sk": "by-rule", "rule_id": "r1"], ["sk": "other", "thing_id": "thing-b", "rule_id": "r1"],
+            ["sk": "missing"], ["sk": "unknown-rule", "rule_id": "r2"]
+        ]]]).logs
+        try equal(Schedules.logs(logs, for: "thing-a", profiles: profiles).map(\.id), ["by-rule"], "only the selected AC's runs")
+        try equal(Schedules.logs(logs, for: "thing-b", profiles: profiles).map(\.id), ["other"], "explicit unit ID wins")
+        try equal(Schedules.logs(logs, for: "thing-c", profiles: profiles), [], "no profile does not expose account history")
+        let ambiguous = profiles + [ComfortProfile(thingID: "thing-b", rules: [rule])]
+        try equal(Schedules.logs(logs, for: "thing-a", profiles: ambiguous), [], "ambiguous rule IDs stay unassigned")
         try rejects("statusCode 500") { _ = try APIStatus.statusCode(["statusCode": 500, "message": "x"], endpoint: "comfortprofile") }
     }
 

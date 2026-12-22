@@ -40,6 +40,7 @@ enum Theme {
     // Status
     static let warning = Color.orange
     static let online = Color.green
+    static let homeAccent = Color(red: 0.33, green: 0.79, blue: 0.90)
 
     // Accent shown when no mode is known (signed out, unit off).
     static let neutralAccent = Color(red: 0.62, green: 0.66, blue: 0.70)

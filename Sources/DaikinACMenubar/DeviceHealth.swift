@@ -47,6 +47,25 @@ struct DiagnosticReport: Equatable {
     var deviceErrorCode: String?
 }
 
+// Session-only results, kept separately for each AC even when the control tab changes.
+struct UnitHealth {
+    var version: String?
+    var firmware: FirmwareInfo?
+    var checkingFirmware = false
+    var diagnostics: DiagnosticReport?
+    var runningDiagnostics = false
+    var firmwareError: String?
+    var diagnosticsError: String?
+
+    mutating func recordVersion(_ value: String) {
+        guard version != value else { return }
+        version = value
+        firmware = nil
+        firmwareError = nil
+        checkingFirmware = false
+    }
+}
+
 extension DeviceHealth {
     static let subscriptionWarningDays = 30
 
@@ -84,7 +103,8 @@ extension DeviceHealth {
 
     static func parseFirmware(_ json: [String: Any], thingID: String) -> FirmwareInfo? {
         let rows = json["data"] as? [[String: Any]] ?? []
-        guard let row = rows.first(where: { Lenient.string($0["thing_id"]) == thingID }) ?? rows.first,
+        let unnamed = rows.count == 1 && rows.first?["thing_id"] == nil ? rows.first : nil
+        guard let row = rows.first(where: { Lenient.string($0["thing_id"]) == thingID }) ?? unnamed,
               let status = Lenient.string(row["fw_status"]) else { return nil }
         return FirmwareInfo(status: status, latestVersion: Lenient.string(row["latest_fw_version"]), releaseNotes: Lenient.string(row["release_notes"]))
     }

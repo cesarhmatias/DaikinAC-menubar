@@ -98,7 +98,11 @@ struct Thing: Identifiable, Equatable {
 struct ThingInfo: Equatable {
     var things: [Thing]
     var errors: [ThingError]
-    func errors(for thing: Thing) -> [ThingError] { errors.filter { $0.thingID == nil || $0.thingID == thing.id } }
+    func errors(for thing: Thing) -> [ThingError] { errors.filter { $0.thingID == thing.id } }
+    var unassignedErrors: [ThingError] {
+        let ids = Set(things.map(\.id))
+        return errors.filter { $0.thingID.map(ids.contains) != true }
+    }
 }
 
 enum DaikinAPI {
@@ -133,8 +137,9 @@ enum DaikinAPI {
     }
 
     static func parseThingInfo(_ response: [String: Any]) -> ThingInfo {
+        var seen = Set<String>()
         let things = (response["things"] as? [[String: Any]] ?? []).enumerated().compactMap { index, raw -> Thing? in
-            guard let id = Lenient.string(raw["thing_id"]), !id.isEmpty else { return nil }
+            guard let id = Lenient.string(raw["thing_id"]), !id.isEmpty, seen.insert(id).inserted else { return nil }
             let metadata = raw["thing_metadata"] as? [String: Any] ?? [:]
             let names = [metadata["thing_name"], raw["thing_name"], raw["model_name"], raw["model_desc"], metadata["thing_apn"]]
             let subscription = (raw["cloud_subscription"] as? [String: Any]).map {

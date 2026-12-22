@@ -20,7 +20,8 @@ menu bar, over your Wi-Fi or through the cloud.
 
 ## Features
 
-- **Control** — power, mode (Auto, Dry, Cool, Heat, Fan), target temperature with a slider, fan speed,
+- **Control** — pick an AC in the row below the tabs. Control and Schedules remember the same
+  selection. Adjust power, mode (Auto, Dry, Cool, Heat, Fan), target temperature, fan speed,
   and the extras: Econo (energy saving), Powerful, Coanda and swing. The official app's rules apply
   (per-mode temperature ranges, Econo and Powerful exclude each other, and so on).
 - **Local network first** — talks to the unit directly on your Wi-Fi (mDNS discovery, encrypted
@@ -28,11 +29,13 @@ menu bar, over your Wi-Fi or through the cloud.
   also works **without signing in**, with the Device Key from the Daikin app.
 - **Cloud** — sign in with your Daikin Smart AC account (Cognito SRP); live state over the AWS IoT
   device shadow (MQTT on WebSocket).
-- **Energy** — today, the current week and month, and a daily chart, from the unit's meter readings
-  (synced at most every 6 hours).
-- **Health** — reported error codes with their Daikin description, cloud subscription status and
-  expiry warning, firmware version check (read only) and Daikin's diagnostics.
-- **Schedules** — your comfort profiles and their run history (read only for now).
+- **Energy** — see the total for all ACs on the account. Click today's, this week's or this month's
+  total to compare each AC's kWh and percentage. With a flat rate per kWh, that percentage also
+  estimates its share of the ACs' electricity cost. The daily chart combines all meters. Each AC
+  syncs at most every 6 hours, and missing readings are flagged in the breakdown.
+- **Health** — see every AC's errors, cloud subscription and expiry warnings together. Check firmware
+  and run diagnostics on an individual AC without changing the selection in Control.
+- **Schedules** — view the selected AC's comfort profiles and run history (read only).
 
 ## Requirements
 
