@@ -380,6 +380,20 @@ struct StoredSession: Codable {
         defer { if energySyncID == sync { energySyncID = nil } }
 
         let ids = things.map(\.id)
+        await syncMeters(ids, sync: sync)
+
+        // Only look up missing versions after a successful, empty meter sync.
+        for id in ids {
+            guard energySyncID == sync else { return }
+            let unit = health[id]
+            if energy?.metersWithoutReadings.contains(id) == true, energyErrors[id] == nil,
+               unit?.version == nil, unit?.diagnostics == nil, unit?.diagnosticsError == nil {
+                await runDiagnostics(for: id)
+            }
+        }
+    }
+
+    private func syncMeters(_ ids: [String], sync: UUID) async {
         var caches = await Energy.loadCaches(for: ids)
         guard energySyncID == sync else { return }
         energy = HouseholdEnergy(caches: caches)

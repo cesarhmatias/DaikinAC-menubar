@@ -31,6 +31,16 @@ struct DailyUsage: Equatable {
 enum Energy {
     static let syncInterval: TimeInterval = 6 * 60 * 60
 
+    // Estimated threshold, not a capability flag. Real meter readings take precedence.
+    static func mayNeedFirmwareUpdate(_ version: String) -> Bool {
+        let trimmed = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        let number = trimmed.dropFirst(trimmed.first == "p" || trimmed.first == "P" ? 1 : 0)
+        let parts = number.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4, parts.allSatisfy({ $0.allSatisfy(\.isNumber) }) else { return false }
+        let values = parts.compactMap { Int($0) }
+        return values.count == 4 && values.lexicographicallyPrecedes([1, 0, 4, 2])
+    }
+
     static func dailyReadings(_ readings: [KWhReading]) -> [(day: String, reading: Double)] {
         var maxima: [String: Double] = [:]
         for row in readings where row.day.count == 10 {
@@ -118,10 +128,12 @@ struct HouseholdEnergy {
     var units: [String: EnergySummary] = [:]
     var total: EnergySummary
     var oldestSync: Date?
+    private(set) var metersWithoutReadings: Set<String> = []
 
     init(caches: [String: EnergyCache], now: Date = Date(), calendar: Calendar = .current) {
         var days: [String: Double] = [:]
         for (id, cache) in caches {
+            if cache.readings.isEmpty && cache.lastSync != nil { metersWithoutReadings.insert(id) }
             // Each meter has its own baseline and resets. Only add deltas from the same day.
             let usage = Array(Energy.dailyUsage(cache.rows).dropFirst())
             units[id] = EnergySummary(usage: usage, now: now, calendar: calendar)

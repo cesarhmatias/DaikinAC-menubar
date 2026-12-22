@@ -33,6 +33,9 @@ menu bar, over your Wi-Fi or through the cloud.
   total to compare each AC's kWh and percentage. With a flat rate per kWh, that percentage also
   estimates its share of the ACs' electricity cost. The daily chart combines all meters. Each AC
   syncs at most every 6 hours, and missing readings are flagged in the breakdown.
+  If a meter returns no readings and its firmware is unknown, Energy runs diagnostics without
+  sharing diagnostic data. For versions below 1.0.4.2, it suggests updating in Daikin Smart AC.
+  This threshold is an estimate. Any available readings take precedence.
 - **Health** — see every AC's errors, cloud subscription and expiry warnings together. Check firmware
   and run diagnostics on an individual AC without changing the selection in Control.
 - **Schedules** — view the selected AC's comfort profiles and run history (read only).

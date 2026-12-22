@@ -107,6 +107,11 @@ struct EnergyPanel: View {
             if let error = store.energyErrors[thing.id] {
                 Text(usage == nil ? "Sync failed. \(error)" : "Sync failed. Showing saved readings. \(error)")
                     .font(.system(size: 10)).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
+            } else if store.energy?.metersWithoutReadings.contains(thing.id) == true,
+                      let version = store.health[thing.id]?.version, Energy.mayNeedFirmwareUpdate(version) {
+                Label("Firmware \(version) may not support energy readings. Update to 1.0.4.2 or later in the Daikin Smart AC app.",
+                      systemImage: "exclamationmark.triangle")
+                    .font(.system(size: 11)).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
             }
         }
     }

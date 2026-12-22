@@ -485,6 +485,15 @@ enum FeatureChecks {
         try equal(partial.units["idle"]?.value(for: .week), nil, "no readings this week")
         try equal(partial.total.value(for: .month), 20, "missing device does not hide available totals")
         try equal(HouseholdEnergy(caches: [:]).total.value(for: .month), nil, "no fabricated zero total")
+        let empty = HouseholdEnergy(caches: ["empty": EnergyCache(lastSync: now), "pending": EnergyCache(),
+                                             "baseline": EnergyCache(readings: ["2026-10-16": 7], lastSync: now)])
+        try equal(empty.metersWithoutReadings, ["empty"], "only successful syncs without any meter samples")
+        for version in ["p1.0.4.1", "1.0.3.12", " P1.0.4.0 "] {
+            try truth(Energy.mayNeedFirmwareUpdate(version), "older firmware: \(version)")
+        }
+        for version in ["1.0.4.2", "p1.0.4.10", "1.0.10.0", "", "1.0.3", "1..0.3.1", "unknown"] {
+            try truth(!Energy.mayNeedFirmwareUpdate(version), "current or unknown firmware: \(version)")
+        }
     }
 
     static func testDeviceHealth() throws {
