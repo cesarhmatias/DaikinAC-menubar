@@ -36,7 +36,7 @@ private struct PanelShell: View {
     }
 }
 
-@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let store = ACStore()
     var statusItem: NSStatusItem!
     let panel = RemotePanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -51,15 +51,18 @@ private struct PanelShell: View {
         statusItem.button?.image = NSImage(systemSymbolName: "air.conditioner.horizontal", accessibilityDescription: "DaikinAC-menubar")
         statusItem.button?.image?.isTemplate = true
         statusItem.button?.target = self; statusItem.button?.action = #selector(toggle)
+        statusItem.button?.sendAction(on: .leftMouseDown)
+        panel.delegate = self
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true
         panel.level = .popUpMenu; panel.isReleasedWhenClosed = false; panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.transient, .fullScreenAuxiliary]
         panel.appearance = NSAppearance(named: .darkAqua)
         sizeSubscription = store.$preferredPanelHeight.dropFirst().removeDuplicates().sink { [weak self] _ in
-            DispatchQueue.main.async { if self?.panel.isVisible == true { self?.show() } }
+            DispatchQueue.main.async { if self?.panel.isVisible == true { self?.layoutPanel() } }
         }
-        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            DispatchQueue.main.async { self?.hidePanel() }
+        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+            guard let self, self.panel.isVisible, !self.isOverStatusButton else { return }
+            self.hidePanel()
         }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.keyCode == 53, self?.panel.isVisible == true { self?.hidePanel(); return nil }
@@ -90,13 +93,28 @@ private struct PanelShell: View {
         NSApplication.shared.mainMenu = main
     }
     @objc func toggle() { if panel.isVisible { hidePanel() } else { show() } }
+    private var isOverStatusButton: Bool {
+        guard let button = statusItem.button, let window = button.window else { return false }
+        return window.convertToScreen(button.convert(button.bounds, to: nil)).contains(NSEvent.mouseLocation)
+    }
+    func windowDidResignKey(_ notification: Notification) {
+        // Let the status button handle its own click so it cannot reopen a just-dismissed panel.
+        if NSEvent.pressedMouseButtons & 1 != 0 && isOverStatusButton { return }
+        hidePanel()
+    }
     func hidePanel() {
-        guard panel.isVisible else { return }
-        panel.orderOut(nil)
+        guard store.panelVisible else { return }
         store.setPanelVisible(false)
+        panel.orderOut(nil)
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { show(); return true }
     func show() {
+        guard statusItem.button?.window != nil else { return }
+        layoutPanel()
+        panel.makeKeyAndOrderFront(nil)
+        store.setPanelVisible(true)
+    }
+    private func layoutPanel() {
         guard let button = statusItem.button, let anchorWindow = button.window else { return }
         let anchor = anchorWindow.convertToScreen(button.convert(button.bounds, to: nil))
         let screen = anchorWindow.screen ?? NSScreen.main!
@@ -110,10 +128,6 @@ private struct PanelShell: View {
         else { let controller = NSHostingController(rootView: root); host = controller; panel.contentViewController = controller }
         // Use screen coordinates explicitly so AppKit cannot flip the panel above the menu bar.
         panel.setFrame(NSRect(x: x, y: top - height, width: Theme.panelWidth, height: height), display: true)
-        let wasVisible = panel.isVisible
-        NSApplication.shared.activate(ignoringOtherApps: true)
-        panel.makeKeyAndOrderFront(nil)
-        if !wasVisible { store.setPanelVisible(true) }
     }
     func applicationWillTerminate(_ notification: Notification) {
         store.stop()
