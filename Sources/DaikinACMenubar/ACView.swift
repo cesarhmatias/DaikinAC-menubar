@@ -1,10 +1,10 @@
 import SwiftUI
 import AppKit
-import Charts
 
 enum ACTab: String, CaseIterable, Identifiable {
     case control = "Control", energy = "Energy", health = "Health", schedules = "Schedules", settings = "Settings"
     var id: String { rawValue }
+    var usesDevice: Bool { self == .control || self == .schedules }
     var symbol: String {
         switch self {
         case .control: return "thermometer.medium"
@@ -28,7 +28,7 @@ struct ACView: View {
     @State private var password = ""
     @State private var localKey = ""
     @State private var localName = ""
-    private var accent: Color { store.accent }
+    private var accent: Color { tab.usesDevice ? store.accent : Theme.homeAccent }
     init(store: ACStore) {
         self.store = store
         _tab = State(initialValue: ACTab.launchTab ?? (store.signedIn || store.localDevice != nil ? .control : .settings))
@@ -37,15 +37,18 @@ struct ACView: View {
         VStack(spacing: 0) {
             VStack(spacing: 0) {
                 header.padding(.top, 16).padding(.bottom, 16)
-                tabs.padding(.bottom, 14)
+                tabs.padding(.bottom, 12)
+                if tab.usesDevice && store.things.count > 1 {
+                    deviceTabs.padding(.bottom, 12)
+                }
             }.measured("chrome")
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if tab != .control { sectionTitle(tab.rawValue.uppercased()) }
+                    if tab == .schedules { sectionTitle(tab.rawValue.uppercased()) }
                     tabContent
                     feedback
                 }.padding(.bottom, 12).measured("content")
-            }.scrollIndicators(.never)
+            }.scrollIndicators(.never).id(tab)
             footer.padding(.top, 10).padding(.bottom, 12).measured("footer")
         }.padding(.horizontal, Theme.horizontalPadding).frame(width: Theme.panelWidth)
             // The panel grows to fit the visible tab; it scrolls only when the screen is too short.
@@ -58,51 +61,65 @@ struct ACView: View {
             .font(.system(size: 12))
             .tint(accent)
             .animation(.easeOut(duration: 0.22), value: store.state?.mode)
-            .onChange(of: tab) { _, value in
-                if value == .energy { Task { await store.loadEnergy() } }
-            }
-            .onChange(of: store.thingInfo) { _, _ in if tab == .energy { Task { await store.loadEnergy() } } }
-            .onChange(of: store.selectedThingID) { _, _ in if tab == .energy { Task { await store.loadEnergy() } } }
-            .onAppear {
-                if tab == .energy { Task { await store.loadEnergy() } }
-            }
     }
 
     @ViewBuilder private var tabContent: some View {
         switch tab {
-        case .control: controlPanel
-        case .energy: energyPanel
-        case .health: healthPanel
-        case .schedules: schedulesPanel
         case .settings: settingsPanel
+        case .control where !store.signedIn: controlPanel
+        case .energy where !store.signedIn:
+            placeholder("Sign in to see energy use", "Open Settings and sign in to see meter readings for all your ACs.", symbol: "bolt")
+        case .health where !store.signedIn:
+            placeholder("Sign in to see device health", "Errors, subscription, firmware and diagnostics appear after sign-in.", symbol: "stethoscope")
+        case .schedules where !store.signedIn:
+            placeholder("Sign in to see schedules", "Your comfort profiles and their run history appear after sign-in.", symbol: "calendar")
+        case _ where store.things.isEmpty:
+            if store.loadingDevices { ProgressView("Loading air conditioners…").controlSize(.small) }
+            else { placeholder("No air conditioners", "Reload devices in Settings to check this account.", symbol: "air.conditioner.horizontal") }
+        case .control: controlPanel.id(store.selectedThingID)
+        case .energy: EnergyPanel(store: store)
+        case .health: HealthPanel(store: store)
+        case .schedules: schedulesPanel
         }
     }
 
     private var header: some View {
         HStack(spacing: 9) {
-            Image(systemName: "air.conditioner.horizontal").font(.system(size: 15, weight: .medium)).foregroundStyle(accent)
+            Image(systemName: tab.usesDevice ? "air.conditioner.horizontal" : tab.symbol).font(.system(size: 15, weight: .medium)).foregroundStyle(accent)
                 .frame(width: 31, height: 31).background(Circle().fill(accent.opacity(0.16)))
             VStack(alignment: .leading, spacing: 3) {
-                Text(store.deviceName).font(.system(size: 17, weight: .semibold)).tracking(-0.3)
-                Text("Daikin · Smart AC").font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.mutedInk)
+                Text(tab.usesDevice ? store.deviceName : tab.rawValue)
+                    .font(.system(size: 17, weight: .semibold)).tracking(-0.3).lineLimit(1)
+                Text(headerSubtitle).font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.mutedInk)
             }
             Spacer()
             Menu {
                 Button("Quit DaikinAC-menubar") { NSApplication.shared.terminate(nil) }
             } label: { Image(systemName: "ellipsis").frame(width: 24, height: 30).foregroundStyle(Theme.mutedInk) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            if let state = store.state {
-                Button { command(.setting(power: !state.isOn)) } label: { powerIcon }
-                    .buttonStyle(.plain).disabled(!store.canSendCommands)
-                    .help(store.commandsAllowed ? (state.isOn ? "Turn the AC off" : "Turn the AC on") : "Allow commands in Settings first")
-            } else {
-                // The state is not known yet, so offer both instead of a toggle.
-                Menu {
-                    Button("Turn on") { command(.setting(power: true)) }
-                    Button("Turn off") { command(.setting(power: false)) }
-                } label: { powerIcon }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(!store.canSendCommands).help("AC power")
-            }
+            if tab == .control { powerButton }
+        }
+    }
+
+    private var headerSubtitle: String {
+        if (tab == .energy || tab == .health) && !store.things.isEmpty {
+            return store.things.count == 1 ? store.things[0].name : "All \(store.things.count) air conditioners"
+        }
+        return "Daikin · Smart AC"
+    }
+
+    @ViewBuilder private var powerButton: some View {
+        if let state = store.state {
+            Button { command(.setting(power: !state.isOn)) } label: { powerIcon }
+                .buttonStyle(.plain).disabled(!store.canSendCommands)
+                .help(store.commandsAllowed ? (state.isOn ? "Turn the AC off" : "Turn the AC on") : "Allow commands in Settings first")
+        } else {
+            // The state is not known yet, so offer both instead of a toggle.
+            Menu {
+                Button("Turn on") { command(.setting(power: true)) }
+                Button("Turn off") { command(.setting(power: false)) }
+            } label: { powerIcon }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(!store.canSendCommands).help("AC power")
         }
     }
 
@@ -124,6 +141,46 @@ struct ACView: View {
             }
         }.padding(4).background(RoundedRectangle(cornerRadius: Theme.cardRadius).fill(Theme.tabBarFill))
             .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius).strokeBorder(Theme.tabBarBorder, lineWidth: Theme.borderWidth))
+    }
+
+    private var deviceTabs: some View {
+        ViewThatFits(in: .horizontal) {
+            deviceButtons
+            HStack(spacing: 6) {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal) { deviceButtons }.scrollIndicators(.never)
+                        .onChange(of: store.selectedThing?.id, initial: true) { _, id in
+                            if let id { proxy.scrollTo(id, anchor: .center) }
+                        }
+                }
+                Menu {
+                    ForEach(store.things) { thing in
+                        Button(thing.name) { store.select(thing) }
+                    }
+                } label: {
+                    Image(systemName: "chevron.down.circle").frame(width: 24, height: 28)
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("All air conditioners")
+            }
+        }.frame(height: 30)
+    }
+
+    private var deviceButtons: some View {
+        HStack(spacing: 5) {
+            ForEach(store.things) { thing in
+                let selected = store.selectedThing?.id == thing.id
+                Button { store.select(thing) } label: {
+                    HStack(spacing: 4) {
+                        if thing.isAuthorized == false { Image(systemName: "exclamationmark.triangle") }
+                        Text(thing.name).lineLimit(1)
+                    }.font(.system(size: 11, weight: selected ? .semibold : .medium))
+                        .padding(.horizontal, 10).frame(maxWidth: .infinity).frame(height: 30)
+                        .contentShape(Rectangle())
+                }.buttonStyle(PanelButton(selected: selected, accent: accent))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.buttonRadius).strokeBorder(selected ? accent.opacity(0.45) : .clear))
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .help(thing.name).id(thing.id)
+            }
+        }
     }
 
     private func sectionTitle(_ title: String) -> some View {
@@ -223,142 +280,13 @@ struct ACView: View {
         }
     }
 
-    private var energyPanel: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                tile("TODAY", kwh(store.energy?.today))
-                tile(store.energy.map { "WEEK \($0.weekNumber)" } ?? "THIS WEEK", kwh(store.energy?.week))
-                tile("THIS MONTH", kwh(store.energy?.month))
-            }
-            if let energy = store.energy {
-                PanelCard {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Daily use this month").fontWeight(.semibold)
-                        if energy.monthDays.isEmpty {
-                            Text("No readings this month yet.").font(.system(size: 11)).foregroundStyle(Theme.mutedInk)
-                        } else {
-                            Chart(energy.monthDays, id: \.day) { entry in
-                                BarMark(x: .value("Day", Int(entry.day.suffix(2)) ?? 0), y: .value("kWh", entry.kwh))
-                                    .foregroundStyle(accent.gradient).cornerRadius(2)
-                            }
-                            .chartXScale(domain: 0...32)
-                            .chartXAxis { AxisMarks(values: [1, 8, 15, 22, 29]) { AxisValueLabel().font(.system(size: 8)) } }
-                            .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
-                                AxisGridLine().foregroundStyle(Theme.cardBorder); AxisValueLabel().font(.system(size: 8)) } }
-                            .frame(height: 110)
-                        }
-                        HStack(spacing: 6) {
-                            ForEach(1...5, id: \.self) { week in
-                                VStack(spacing: 2) {
-                                    Text("W\(week)").font(.system(size: 8, weight: .bold)).foregroundStyle(week == energy.weekNumber ? accent : Theme.mutedInk)
-                                    Text(String(format: "%.1f", energy.weeks[week] ?? 0)).font(.system(size: 10, weight: .medium)).monospacedDigit()
-                                }.frame(maxWidth: .infinity)
-                            }
-                        }
-                    }
-                }
-            } else if !store.syncingEnergy {
-                placeholder("No readings yet", "Energy totals come from the cloud meter, synced at most every 6 hours.", symbol: "bolt")
-            }
-            HStack(spacing: 6) {
-                if store.syncingEnergy { ProgressView().controlSize(.mini); Text("Syncing energy data…") }
-                else if let cache = store.energyCache, let last = cache.lastSync {
-                    Text("Synced \(last.formatted(date: .abbreviated, time: .shortened)) · next after \((cache.nextSync() ?? last).formatted(date: .omitted, time: .shortened))")
-                }
-            }.font(.system(size: 10)).foregroundStyle(Theme.mutedInk)
-            Text("Usage is an estimate calculated by the Daikin system and may differ from your actual consumption.")
-                .font(.system(size: 9)).foregroundStyle(Theme.faintInk).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func kwh(_ value: Double?) -> String { value.map { String(format: "%.1f kWh", $0) } ?? "— kWh" }
-
-    private var healthPanel: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let thing = store.selectedThing, let info = store.thingInfo {
-                let errors = info.errors(for: thing)
-                if let warning = DeviceHealth.subscriptionWarning(thing.subscription) {
-                    PanelCard { Label(warning, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning).font(.system(size: 11, weight: .medium)) }
-                }
-                PanelCard {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label(errors.isEmpty ? "No reported errors" : "\(errors.count) reported error\(errors.count == 1 ? "" : "s")",
-                              systemImage: errors.isEmpty ? "checkmark.circle" : "exclamationmark.triangle").fontWeight(.semibold)
-                            .foregroundStyle(errors.isEmpty ? Theme.ink : Theme.warning)
-                        ForEach(errors) { item in
-                            HStack(alignment: .top) {
-                                Text(item.code).font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                Text(item.description ?? store.errorTranslations[item.code].flatMap { $0.isEmpty ? nil : $0 } ?? "Translating…")
-                                    .font(.system(size: 11)).foregroundStyle(Theme.mutedInk).fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                    }
-                }
-                PanelCard {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Label("Cloud subscription", systemImage: "cloud").fontWeight(.semibold)
-                        detailRow("Status", thing.subscription?.status?.capitalized ?? "Not reported")
-                        detailRow("Expires", thing.subscription.map(expiryText) ?? "Not reported")
-                    }
-                }
-                PanelCard {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Label("Firmware", systemImage: "cpu").fontWeight(.semibold)
-                            Spacer()
-                            if store.checkingFirmware { ProgressView().controlSize(.mini) }
-                            else { Button("Check for update") { Task { await store.checkFirmware() } }.controlSize(.small).disabled(store.state?.fwVer == nil) }
-                        }
-                        detailRow("Installed", store.state?.fwVer ?? "Read the AC first")
-                        if let firmware = store.firmware { detailRow("Latest", firmware.summary) }
-                        if store.firmware?.status.uppercased() == "UPGRADE_AVAILABLE" {
-                            Text("Install updates from the Daikin Smart AC app. This app only checks.").font(.system(size: 10)).foregroundStyle(Theme.mutedInk)
-                        }
-                    }
-                }
-                PanelCard {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Label("Diagnostics", systemImage: "stethoscope").fontWeight(.semibold)
-                            Spacer()
-                            if store.runningDiagnostics { ProgressView().controlSize(.mini) }
-                            else { Button("Run") { Task { await store.runDiagnostics() } }.controlSize(.small) }
-                        }
-                        if let report = store.diagnostics {
-                            if let mode = report.accessMode { detailRow("Access", mode) }
-                            ForEach(Array(report.results.enumerated()), id: \.offset) { _, result in detailRow(result.label, result.status.capitalized) }
-                            ForEach(report.statusTexts, id: \.self) { text in
-                                Text(text).font(.system(size: 10)).foregroundStyle(Theme.mutedInk).fixedSize(horizontal: false, vertical: true)
-                            }
-                            if let code = report.deviceErrorCode { detailRow("Device error", code) }
-                        } else {
-                            Text("Runs Daikin's connectivity check. Diagnostic data is not shared.").font(.system(size: 10)).foregroundStyle(Theme.mutedInk)
-                        }
-                    }
-                }
-            } else {
-                placeholder("Sign in to see device health", "Errors, subscription, firmware and diagnostics appear after sign-in.", symbol: "stethoscope")
-            }
-        }
-        .task(id: store.thingInfo) { await store.translateErrors() }
-        // Like the official firmware screen: fetched once when shown, never polled.
-        .task(id: store.state?.fwVer) { if store.firmware == nil, store.state?.fwVer != nil { await store.checkFirmware() } }
-    }
-
-    private func expiryText(_ subscription: CloudSubscription) -> String {
-        guard let date = subscription.expiry else { return subscription.expiryDate ?? "Not reported" }
-        return date.formatted(date: .abbreviated, time: .omitted)
-    }
-
     private func detailRow(_ title: String, _ value: String) -> some View {
         HStack { Text(title).foregroundStyle(Theme.mutedInk); Spacer(); Text(value).fontWeight(.medium) }.font(.system(size: 11))
     }
 
     private var schedulesPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if !store.signedIn {
-                placeholder("Sign in to see schedules", "Your comfort profiles and their run history appear after sign-in.", symbol: "calendar")
-            } else if store.comfortProfiles == nil {
+            if store.comfortProfiles == nil {
                 HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("Loading schedules…").font(.system(size: 10)).foregroundStyle(Theme.mutedInk) }
             } else {
                 if store.schedules.isEmpty {
@@ -398,7 +326,7 @@ struct ACView: View {
                 }
             }
         }
-        .task(id: store.thingInfo) { await store.loadSchedules() }
+        .onAppear { Task { await store.loadSchedules() } }
     }
 
     private func scheduleCard(_ rule: ComfortRule) -> some View {
@@ -431,7 +359,7 @@ struct ACView: View {
 
     private var settingsPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if store.signedIn { accountCard; devicesCard; commandsCard } else { signInCard; localOnlyCard; if store.localDevice != nil { commandsCard } }
+            if store.signedIn { accountCard; commandsCard } else { signInCard; localOnlyCard; if store.localDevice != nil { commandsCard } }
             Button("Quit DaikinAC-menubar") { NSApplication.shared.terminate(nil) }.buttonStyle(.link).font(.system(size: 11))
         }
     }
@@ -506,7 +434,10 @@ struct ACView: View {
         }
     }
 
-    private func command(_ change: Port1) { Task { await store.send(change) } }
+    private func command(_ change: Port1) {
+        let id = store.selectedThing?.id
+        Task { if id == store.selectedThing?.id { await store.send(change) } }
+    }
 
     private func extra(_ title: String, _ symbol: String, on: Bool, enabled: Bool, _ change: Port1) -> some View {
         Button { command(change) } label: {
@@ -521,47 +452,24 @@ struct ACView: View {
 
     private var accountCard: some View {
         PanelCard {
-            HStack(spacing: 10) {
-                Image(systemName: "person.crop.circle.fill").font(.system(size: 22)).foregroundStyle(Theme.mutedInk)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(store.accountEmail ?? "Signed in").fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
-                    Text("Daikin Smart AC account").font(.system(size: 10)).foregroundStyle(Theme.mutedInk)
+            VStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    Image(systemName: "person.crop.circle.fill").font(.system(size: 22)).foregroundStyle(Theme.mutedInk)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(store.accountEmail ?? "Signed in").fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
+                        Text("Daikin Smart AC account").font(.system(size: 10)).foregroundStyle(Theme.mutedInk)
+                    }
+                    Spacer()
+                    Button("Sign out") { store.signOut() }
                 }
-                Spacer()
-                Button("Sign out") { store.signOut() }
-            }
-        }
-    }
-
-    private var devicesCard: some View {
-        PanelCard {
-            VStack(alignment: .leading, spacing: 9) {
+                Divider().opacity(0.3)
                 HStack {
-                    Label("Devices", systemImage: "air.conditioner.horizontal").fontWeight(.semibold)
+                    Label(store.things.count == 1 ? "1 air conditioner" : "\(store.things.count) air conditioners",
+                          systemImage: "air.conditioner.horizontal").foregroundStyle(Theme.mutedInk)
                     Spacer()
                     if store.loadingDevices { ProgressView().controlSize(.mini) }
-                    else {
-                        Button { Task { await store.refreshDevices() } } label: { Image(systemName: "arrow.clockwise").font(.system(size: 11)) }
-                            .buttonStyle(.plain).foregroundStyle(Theme.mutedInk).help("Reload devices")
-                    }
-                }
-                if store.things.isEmpty && !store.loadingDevices {
-                    Text("No devices on this account.").font(.system(size: 11)).foregroundStyle(Theme.mutedInk)
-                }
-                ForEach(store.things) { thing in
-                    Button { store.select(thing) } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: thing.id == store.selectedThing?.id ? "largecircle.fill.circle" : "circle")
-                                .foregroundStyle(thing.id == store.selectedThing?.id ? accent : Theme.mutedInk)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(thing.name).font(.system(size: 12, weight: .medium))
-                                if let model = thing.model { Text(model).font(.system(size: 10)).foregroundStyle(Theme.mutedInk) }
-                            }
-                            Spacer()
-                            if thing.isAuthorized == false { Text("Not authorized").font(.system(size: 9)).foregroundStyle(Theme.warning) }
-                        }.contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                }
+                    else { Button("Reload devices") { Task { await store.refreshDevices() } }.controlSize(.small) }
+                }.font(.system(size: 11))
             }
         }
     }
@@ -571,14 +479,6 @@ struct ACView: View {
             Text(title).font(.system(size: 10)).foregroundStyle(Theme.mutedInk)
             Text(value.map { String(format: "%.1f°", $0) } ?? "—").font(.system(size: 12, weight: .semibold)).monospacedDigit()
         }
-    }
-
-    private func tile(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.system(size: 8, weight: .bold)).tracking(1).foregroundStyle(Theme.mutedInk)
-            Text(value).font(.system(size: 15, weight: .semibold, design: .rounded)).monospacedDigit()
-        }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).fill(accent.opacity(0.08)))
     }
 
     private func placeholder(_ title: String, _ detail: String, symbol: String) -> some View {
@@ -594,7 +494,7 @@ struct ACView: View {
     }
 
     @ViewBuilder private var feedback: some View {
-        if let notice = store.notice, store.error == nil {
+        if tab == .control, let notice = store.notice, store.error == nil {
             Label(notice, systemImage: "checkmark.circle").font(.system(size: 11)).foregroundStyle(Theme.mutedInk)
         }
         if let error = store.error {
@@ -614,7 +514,9 @@ struct ACView: View {
             Circle().fill(store.signedIn ? Theme.online : Theme.mutedInk).frame(width: 5, height: 5)
             Text(store.status).font(.system(size: 10)).foregroundStyle(Theme.mutedInk)
             Spacer()
-            Text(store.state?.fwVer.map { "FW \($0)" } ?? "").font(.system(size: 8, weight: .semibold)).tracking(1).foregroundStyle(Theme.faintInk)
+            if tab == .control, let version = store.state?.fwVer {
+                Text("FW \(version)").font(.system(size: 8, weight: .semibold)).tracking(1).foregroundStyle(Theme.faintInk)
+            }
         }
     }
 }

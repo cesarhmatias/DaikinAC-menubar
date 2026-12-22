@@ -31,6 +31,16 @@ struct DailyUsage: Equatable {
 enum Energy {
     static let syncInterval: TimeInterval = 6 * 60 * 60
 
+    // Estimated threshold, not a capability flag. Real meter readings take precedence.
+    static func mayNeedFirmwareUpdate(_ version: String) -> Bool {
+        let trimmed = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        let number = trimmed.dropFirst(trimmed.first == "p" || trimmed.first == "P" ? 1 : 0)
+        let parts = number.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4, parts.allSatisfy({ $0.allSatisfy(\.isNumber) }) else { return false }
+        let values = parts.compactMap { Int($0) }
+        return values.count == 4 && values.lexicographicallyPrecedes([1, 0, 4, 2])
+    }
+
     static func dailyReadings(_ readings: [KWhReading]) -> [(day: String, reading: Double)] {
         var maxima: [String: Double] = [:]
         for row in readings where row.day.count == 10 {
@@ -73,6 +83,10 @@ enum Energy {
     }
 }
 
+enum EnergyPeriod: CaseIterable {
+    case today, week, month
+}
+
 // Totals shown on the Energy tab. Weeks follow the official app: W1 is days 1–7 of the month.
 struct EnergySummary: Equatable {
     var today: Double
@@ -83,9 +97,11 @@ struct EnergySummary: Equatable {
     var weeks: [Int: Double]
     var months: [String: Double]
     var latestReading: String?
+    private var currentDay: String
 
     init(usage: [DailyUsage], now: Date, calendar: Calendar = .current) {
         let day = Energy.dayString(now, calendar: calendar)
+        currentDay = day
         let month = String(day.prefix(7)), year = String(day.prefix(4))
         let dayOfMonth = calendar.component(.day, from: now)
         today = Energy.total(usage, prefix: day)
@@ -96,6 +112,40 @@ struct EnergySummary: Equatable {
         monthDays = usage.filter { $0.day.hasPrefix(month + "-") }
         months = Energy.monthlyTotals(usage, year: year)
         latestReading = usage.last?.day
+    }
+
+    // A missing measurement and a measured zero have different meanings in a breakdown.
+    func value(for period: EnergyPeriod) -> Double? {
+        switch period {
+        case .today: return monthDays.contains { $0.day == currentDay } ? today : nil
+        case .week: return weeks[weekNumber]
+        case .month: return monthDays.isEmpty ? nil : month
+        }
+    }
+}
+
+struct HouseholdEnergy {
+    var units: [String: EnergySummary] = [:]
+    var total: EnergySummary
+    var oldestSync: Date?
+    private(set) var metersWithoutReadings: Set<String> = []
+
+    init(caches: [String: EnergyCache], now: Date = Date(), calendar: Calendar = .current) {
+        var days: [String: Double] = [:]
+        for (id, cache) in caches {
+            if cache.readings.isEmpty && cache.lastSync != nil { metersWithoutReadings.insert(id) }
+            // Each meter has its own baseline and resets. Only add deltas from the same day.
+            let usage = Array(Energy.dailyUsage(cache.rows).dropFirst())
+            units[id] = EnergySummary(usage: usage, now: now, calendar: calendar)
+            for entry in usage { days[entry.day, default: 0] += entry.kwh }
+        }
+        let combined = days.map { DailyUsage(day: $0.key, kwh: $0.value) }.sorted { $0.day < $1.day }
+        total = EnergySummary(usage: combined, now: now, calendar: calendar)
+        oldestSync = caches.values.compactMap(\.lastSync).min()
+    }
+
+    func coverage(for period: EnergyPeriod) -> Int {
+        units.values.compactMap { $0.value(for: period) }.count
     }
 }
 
@@ -145,6 +195,10 @@ extension Energy {
     }
     static func loadCache(thingID: String) -> EnergyCache {
         (try? Data(contentsOf: cacheURL(thingID: thingID))).flatMap { try? JSONDecoder().decode(EnergyCache.self, from: $0) } ?? EnergyCache()
+    }
+    // Decode meter histories off the UI thread when opening the household view.
+    static func loadCaches(for ids: [String]) async -> [String: EnergyCache] {
+        Dictionary(uniqueKeysWithValues: ids.map { ($0, loadCache(thingID: $0)) })
     }
     static func saveCache(_ cache: EnergyCache, thingID: String) throws {
         let url = cacheURL(thingID: thingID)

@@ -34,6 +34,7 @@ struct ComfortProfile: Equatable {
 
 struct ExecutionLog: Identifiable, Equatable {
     var id: String
+    var thingID: String?
     var ruleID: String?
     var ruleName: String?
     var ruleType: String?
@@ -45,6 +46,17 @@ struct ExecutionLog: Identifiable, Equatable {
 // Reads only. ADD, UPDATE and DELETE change the user's real schedules and are added
 // separately, behind an explicit confirmation in the app.
 enum Schedules {
+    // The log stream is account-wide. When no unit is named, only a unique rule can identify it.
+    static func logs(_ logs: [ExecutionLog], for thingID: String, profiles: [ComfortProfile]) -> [ExecutionLog] {
+        let own = Set(profiles.filter { $0.thingID == thingID }.flatMap { $0.rules.map(\.id) })
+        let others = Set(profiles.filter { $0.thingID != thingID }.flatMap { $0.rules.map(\.id) })
+        let unique = own.subtracting(others)
+        return logs.filter { log in
+            if let id = log.thingID { return id == thingID }
+            return log.ruleID.map(unique.contains) ?? false
+        }
+    }
+
     enum ReadRequest: String, CaseIterable {
         case profiles = "GET_COMFORT_PROFILES"
         case executionLogs = "GET_COMFORT_PROFILE_EXEC_LOGS"
@@ -98,6 +110,7 @@ enum Schedules {
         let data = json["data"] as? [String: Any] ?? [:]
         let logs = (data["exec_logs"] as? [[String: Any]] ?? []).enumerated().map { index, raw in
             ExecutionLog(id: Lenient.string(raw["sk"]) ?? Lenient.string(raw["pk"]).map { "\($0)#\(index)" } ?? "log-\(index)",
+                         thingID: Lenient.string(raw["thing_id"])?.nonEmpty,
                          ruleID: Lenient.string(raw["rule_id"]), ruleName: Lenient.string(raw["rule_name"]), ruleType: Lenient.string(raw["rule_type"]),
                          executedAt: Lenient.string(raw["executed_at"]).flatMap(Lenient.date), status: Lenient.string(raw["status"]),
                          statusMessage: Lenient.string(raw["status_msg"]))
